@@ -1,0 +1,42 @@
+name: Security Regression Tests (H-01 / M-01)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - security-regression-tests-h01-m01
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-regression-h01-m01-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression-tests:
+    name: H-01 and M-01 bounded regression probes
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_MIN_STACK: 16777216
+    steps:
+      - name: Check out test branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Install system dependencies
+        uses: ./.github/actions/build-deps
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Restore Rust build cache
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: |
+            . -> target
+          key: security-regression-h01-m01
+
+      - name: Run bounded H-01 and loopback-only M-01 tests
+        run: cargo test -p omnigraph --lib security_regression --locked -- --nocapture
