@@ -2873,3 +2873,37 @@ edge Shared: Endpoint -> Endpoint { label: String }
         assert!(staging.deleted_ids.is_empty());
     }
 }
+
+
+// Security regression test: Arrow materializes the child values for a null
+// FixedSizeList before MutationStaging can apply its retained-write budget.
+// Keep the dimension bounded so this test is safe on ordinary CI runners.
+#[cfg(test)]
+mod security_regression_h01_tests {
+    use super::*;
+    use arrow_array::Array;
+    use arrow_schema::Field;
+
+    #[test]
+    fn security_regression_h01_null_vector_allocates_child_values() {
+        const DIM: i32 = 1_000_000;
+        let data_type = DataType::FixedSizeList(
+            Arc::new(Field::new("item", DataType::Float32, true)),
+            DIM,
+        );
+
+        let array = literal_to_typed_array(&Literal::Null, &data_type, 1)
+            .expect("nullable omitted vector should materialize as a null array");
+
+        assert_eq!(array.len(), 1);
+        assert_eq!(array.null_count(), 1);
+        // One million Float32 child slots require at least 4 MB. This
+        // demonstrates allocation happens in array construction, before the
+        // caller can pass the RecordBatch to MutationStaging::append_batch.
+        assert!(
+            array.get_buffer_memory_size() >= DIM as usize * std::mem::size_of::<f32>(),
+            "expected the null FixedSizeList to allocate its child values; got {} bytes",
+            array.get_buffer_memory_size()
+        );
+    }
+}
