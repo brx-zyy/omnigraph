@@ -1135,3 +1135,52 @@ mod tests {
         assert_eq!(config.provider, Provider::Mock);
     }
 }
+
+
+#[cfg(test)]
+mod security_repro_m01_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    // Uses loopback only and a disposable dummy key. This proves whether an
+    // operator-configured endpoint receives the embedding request and bearer
+    // credential; it does not probe external or cloud metadata services.
+    #[tokio::test]
+    async fn security_repro_m01_custom_base_url_receives_bearer_token() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0_u8; 8192];
+            let count = socket.read(&mut request).await.unwrap();
+            let request = String::from_utf8_lossy(&request[..count]).to_ascii_lowercase();
+            assert!(request.starts_with("post /embeddings "), "request: {request}");
+            assert!(
+                request.contains("authorization: bearer local-test-secret"),
+                "authorization header missing: {request}"
+            );
+            let body = r#"{"data":[{"index":0,"embedding":[0.5,0.5]}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\\r\\ncontent-type: application/json\\r\\ncontent-length: {}\\r\\nconnection: close\\r\\n\\r\\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let config = EmbeddingConfig::from_parts(
+            Some("openai-compatible"),
+            Some(format!("http://{address}")),
+            Some("test-model".to_string()),
+            "local-test-secret".to_string(),
+        )
+        .unwrap();
+        let mut client = EmbeddingClient::new(config).unwrap();
+        client.retry_attempts = 1;
+        client.deadline_ms = 5_000;
+        let vector = client.embed_query_text("loopback SSRF test", 2).await.unwrap();
+        assert_eq!(vector.len(), 2);
+        server.await.unwrap();
+    }
+}
