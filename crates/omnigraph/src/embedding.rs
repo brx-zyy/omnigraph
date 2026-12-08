@@ -1183,4 +1183,48 @@ mod security_repro_m01_tests {
         assert_eq!(vector.len(), 2);
         server.await.unwrap();
     }
+
+    // Gemini uses a different credential header; verify that a custom
+    // loopback base URL receives it too. Only a disposable dummy key is used.
+    #[tokio::test]
+    async fn security_repro_m01_gemini_custom_base_url_receives_api_key() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0_u8; 8192];
+            let count = socket.read(&mut request).await.unwrap();
+            let request = String::from_utf8_lossy(&request[..count]).to_ascii_lowercase();
+            assert!(
+                request.starts_with("post /models/test-model:embedcontent "),
+                "request: {request}"
+            );
+            assert!(
+                request.contains("x-goog-api-key: local-test-secret"),
+                "Gemini API key header missing: {request}"
+            );
+            let body = r#"{"embedding":{"values":[0.5,0.5]}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let config = EmbeddingConfig::from_parts(
+            Some("gemini"),
+            Some(format!("http://{address}")),
+            Some("test-model".to_string()),
+            "local-test-secret".to_string(),
+        )
+        .unwrap();
+        let mut client = EmbeddingClient::new(config).unwrap();
+        client.retry_attempts = 1;
+        client.deadline_ms = 5_000;
+        let vector = client.embed_query_text("loopback Gemini SSRF test", 2).await.unwrap();
+        assert_eq!(vector.len(), 2);
+        server.await.unwrap();
+    }
+
 }
