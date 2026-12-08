@@ -1162,7 +1162,7 @@ mod security_repro_m01_tests {
             );
             let body = r#"{"data":[{"index":0,"embedding":[0.5,0.5]}]}"#;
             let response = format!(
-                "HTTP/1.1 200 OK\\r\\ncontent-type: application/json\\r\\ncontent-length: {}\\r\\nconnection: close\\r\\n\\r\\n{}",
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                 body.len(),
                 body
             );
