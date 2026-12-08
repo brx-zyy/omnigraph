@@ -1134,4 +1134,63 @@ mod tests {
         let config = EmbeddingConfig::from_env().unwrap();
         assert_eq!(config.provider, Provider::Mock);
     }
+
+    // Security regression test: an administrator-supplied embedding base URL
+    // can target loopback, and the configured bearer credential is forwarded.
+    // The listener is local to this test; no external service or real secret
+    // is contacted.
+    #[tokio::test]
+    async fn security_regression_m01_posts_to_loopback_and_forwards_api_key() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 2048];
+            loop {
+                let read = stream.read(&mut chunk).await.unwrap();
+                assert!(read > 0, "client closed before sending HTTP headers");
+                request.extend_from_slice(&chunk[..read]);
+                if request.windows(4).any(|window| window == b"\\r\\n\\r\\n") {
+                    break;
+                }
+                assert!(request.len() < 16 * 1024, "unexpectedly large HTTP headers");
+            }
+
+            let request_text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            assert!(request_text.starts_with("post /embeddings "), "{request_text}");
+            assert!(
+                request_text.contains("authorization: bearer dummy-security-test-key"),
+                "configured API key was not forwarded: {request_text}"
+            );
+
+            let body = r#"{"data":[{"index":0,"embedding":[0.25,0.75]}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\\r\\ncontent-type: application/json\\r\\ncontent-length: {}\\r\\nconnection: close\\r\\n\\r\\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let config = EmbeddingConfig::from_parts(
+            Some("openai-compatible"),
+            Some(format!("http://{address}")),
+            Some("security-test-model".to_string()),
+            "dummy-security-test-key".to_string(),
+        )
+        .unwrap();
+        let client = EmbeddingClient::new(config).unwrap();
+        let vector = client
+            .embed_query_text("loopback SSRF regression probe", 2)
+            .await
+            .unwrap();
+
+        assert_eq!(vector.len(), 2);
+        server.await.unwrap();
+    }
+
 }
