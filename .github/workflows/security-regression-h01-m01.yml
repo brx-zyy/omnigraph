@@ -39,4 +39,4 @@ jobs:
           key: security-regression-h01-m01
 
       - name: Run bounded H-01 and loopback-only M-01 tests
-        run: cargo test -p omnigraph --lib security_regression --locked -- --nocapture
+        run: cargo test -p omnigraph-engine --lib security_regression --locked -- --nocapture
