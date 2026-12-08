@@ -2886,11 +2886,11 @@ mod security_repro_h01_tests {
     #[test]
     fn security_repro_h01_null_vector_materializes_child_values() {
         const DIM: i32 = 1_000_000;
-        let field = Arc::new(Field::new("item", DataType::Float32, true));
+        let field = Arc::new(arrow_schema::Field::new("item", DataType::Float32, true));
         let data_type = DataType::FixedSizeList(field, DIM);
         let array = literal_to_typed_array(&Literal::Null, &data_type, 1)
             .expect("nullable omitted vector must be converted");
-        let fixed = array.as_any().downcast_ref::<FixedSizeListArray>().unwrap();
+        let fixed = array.as_any().downcast_ref::<arrow_array::FixedSizeListArray>().unwrap();
         assert_eq!(fixed.len(), 1);
         assert!(fixed.is_null(0));
         let child_bytes = fixed.values().get_array_memory_size();
