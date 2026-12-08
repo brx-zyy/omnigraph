@@ -26,5 +26,9 @@ jobs:
         run: rustup toolchain install
       - name: Reproduce H-01 nullable vector allocation
         run: cargo test -p omnigraph-engine --lib security_repro_h01_null_vector_materializes_child_values --locked -- --nocapture
-      - name: Reproduce M-01 loopback endpoint and bearer forwarding
+      - name: Reproduce H-01 production insert and post-allocation staging rejection
+        run: cargo test -p omnigraph-engine --lib security_repro_h01_insert_materializes_vector_before_staging_budget --locked -- --nocapture
+      - name: Reproduce M-01 OpenAI-compatible bearer forwarding
         run: cargo test -p omnigraph-engine --lib security_repro_m01_custom_base_url_receives_bearer_token --locked -- --nocapture
+      - name: Reproduce M-01 Gemini API-key forwarding
+        run: cargo test -p omnigraph-engine --lib security_repro_m01_gemini_custom_base_url_receives_api_key --locked -- --nocapture
