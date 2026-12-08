@@ -1,0 +1,30 @@
+name: Security Reproduction Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - security-repros/h01-vector-allocation-m01-embedding-ssrf
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    name: Bounded H-01 and loopback M-01 reproductions
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_MIN_STACK: 16777216
+    steps:
+      - name: Checkout test branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - name: Install system dependencies
+        uses: ./.github/actions/build-deps
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Reproduce H-01 nullable vector allocation
+        run: cargo test -p omnigraph-engine --lib security_repro_h01_null_vector_materializes_child_values --locked -- --nocapture
+      - name: Reproduce M-01 loopback endpoint and bearer forwarding
+        run: cargo test -p omnigraph-engine --lib security_repro_m01_custom_base_url_receives_bearer_token --locked -- --nocapture
