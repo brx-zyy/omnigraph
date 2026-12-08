@@ -1154,7 +1154,7 @@ mod tests {
                 let read = stream.read(&mut chunk).await.unwrap();
                 assert!(read > 0, "client closed before sending HTTP headers");
                 request.extend_from_slice(&chunk[..read]);
-                if request.windows(4).any(|window| window == b"\\r\\n\\r\\n") {
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
                     break;
                 }
                 assert!(request.len() < 16 * 1024, "unexpectedly large HTTP headers");
@@ -1169,7 +1169,7 @@ mod tests {
 
             let body = r#"{"data":[{"index":0,"embedding":[0.25,0.75]}]}"#;
             let response = format!(
-                "HTTP/1.1 200 OK\\r\\ncontent-type: application/json\\r\\ncontent-length: {}\\r\\nconnection: close\\r\\n\\r\\n{}",
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                 body.len(),
                 body
             );
