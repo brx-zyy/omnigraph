@@ -24,6 +24,8 @@ jobs:
         uses: ./.github/actions/build-deps
       - name: Install pinned Rust toolchain
         run: rustup toolchain install
+      - name: Reproduce H-01 schema parser dimension boundary
+        run: cargo test -p omnigraph-compiler --lib security_repro_h01_parser_accepts_i32_max_vector_dimension --locked -- --nocapture
       - name: Reproduce H-01 nullable vector allocation
         run: cargo test -p omnigraph-engine --lib security_repro_h01_null_vector_materializes_child_values --locked -- --nocapture
       - name: Reproduce H-01 production insert and post-allocation staging rejection
