@@ -2901,4 +2901,55 @@ mod security_repro_h01_tests {
             child_bytes
         );
     }
+
+    // End-to-end through the production insert-batch builder and staging
+    // budget. The large nullable vector is materialized before append_batch
+    // rejects it for exceeding the normal write budget.
+    #[test]
+    fn security_repro_h01_insert_materializes_vector_before_staging_budget() {
+        const DIM: i32 = 12_000_000; // 48 MB of Float32 child values
+        let vector_field = Arc::new(arrow_schema::Field::new("item", DataType::Float32, true));
+        let vector_type = DataType::FixedSizeList(vector_field, DIM);
+        let schema = Arc::new(Schema::new(vec![
+            arrow_schema::Field::new("id", DataType::Utf8, false),
+            arrow_schema::Field::new("embedding", vector_type, true),
+        ]));
+        let assignments = HashMap::new();
+        let blob_properties = HashSet::new();
+        let budget = WriteBudget::default();
+
+        let batch = build_insert_batch(
+            &schema,
+            "repro-id",
+            &assignments,
+            &blob_properties,
+            omnigraph_compiler::catalog::schema_ir::SYSTEM_COLUMNS_LEGACY,
+            budget,
+        )
+        .expect("production insert builder should materialize the nullable vector");
+
+        let vector = batch
+            .column_by_name("embedding")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<arrow_array::FixedSizeListArray>()
+            .unwrap();
+        assert!(vector.is_null(0));
+        assert!(
+            vector.values().get_array_memory_size() >= DIM as usize * std::mem::size_of::<f32>()
+        );
+
+        let mut staging = crate::exec::staging::MutationStaging::new(budget);
+        let result = staging.append_batch(
+            "Node",
+            schema,
+            crate::exec::staging::PendingMode::StrictInsert,
+            batch,
+        );
+        assert!(
+            matches!(result, Err(OmniError::ResourceLimitExceeded { .. })),
+            "expected post-allocation staging budget rejection, got: {result:?}"
+        );
+    }
+
 }
