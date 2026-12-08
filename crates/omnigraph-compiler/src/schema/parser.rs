@@ -1432,3 +1432,18 @@ mod respell_tests {
 #[cfg(test)]
 #[path = "parser_tests.rs"]
 mod tests;
+
+
+#[cfg(test)]
+mod security_repro_vector_dimension_tests {
+    use super::parse_schema;
+
+    #[test]
+    fn security_repro_h01_parser_accepts_i32_max_vector_dimension() {
+        let source = "node Huge { embedding: Vector(2147483647)? }";
+        assert!(
+            parse_schema(source).is_ok(),
+            "the schema parser currently admits the largest supported Vector dimension"
+        );
+    }
+}
