@@ -2873,3 +2873,32 @@ edge Shared: Endpoint -> Endpoint { label: String }
         assert!(staging.deleted_ids.is_empty());
     }
 }
+
+
+#[cfg(test)]
+mod security_repro_h01_tests {
+    use super::*;
+    use arrow_array::Array;
+
+    // Bounded reproduction: the production null-literal conversion for a
+    // nullable FixedSizeList<Vector> creates the backing child array before
+    // MutationStaging::append_batch performs its write-budget check.
+    #[test]
+    fn security_repro_h01_null_vector_materializes_child_values() {
+        const DIM: i32 = 1_000_000;
+        let field = Arc::new(Field::new("item", DataType::Float32, true));
+        let data_type = DataType::FixedSizeList(field, DIM);
+        let array = literal_to_typed_array(&Literal::Null, &data_type, 1)
+            .expect("nullable omitted vector must be converted");
+        let fixed = array.as_any().downcast_ref::<FixedSizeListArray>().unwrap();
+        assert_eq!(fixed.len(), 1);
+        assert!(fixed.is_null(0));
+        let child_bytes = fixed.values().get_array_memory_size();
+        assert!(
+            child_bytes >= (DIM as usize) * std::mem::size_of::<f32>(),
+            "expected >= {} child bytes, got {}",
+            (DIM as usize) * std::mem::size_of::<f32>(),
+            child_bytes
+        );
+    }
+}
