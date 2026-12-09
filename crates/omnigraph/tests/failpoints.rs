@@ -15418,10 +15418,9 @@ async fn stale_cleanup_after_takeover_only_sweeps_released_history() {
     // The stale handle itself must not regain write authority. A fresh
     // successor claims the next epoch and exercises both sides of the
     // durable retention decision.
-    let fenced = db
-        .claim_branch_writer("main")
+    let fenced = try_insert(&db, "main", "h02-stale-writer")
         .await
-        .expect_err("the displaced handle cannot reclaim main implicitly");
+        .expect_err("the displaced handle cannot publish after takeover");
     assert_eq!(writer_fenced(fenced).2, 2);
 
     let successor = helpers::session(Omnigraph::open(&uri).await.unwrap());
