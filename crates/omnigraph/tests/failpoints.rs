@@ -15368,3 +15368,80 @@ async fn branch_row_cleanup_keeps_a_live_grandchilds_deleted_ancestors() {
     assert_eq!(manifest_cleanup(&db).await, (3, 3));
     assert!(natives.iter().all(|native| !tree_exists(&dir, native)));
 }
+
+
+/// A stale collector may finish deletes after a successor takes over main.
+/// The durable release must still reject the released commit and preserve the
+/// retained head's table files and ability to start a new branch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn stale_cleanup_after_takeover_only_sweeps_released_history() {
+    let _scenario = FailScenario::setup();
+    let dir = tempfile::tempdir().unwrap();
+    let uri = dir.path().to_str().unwrap().to_string();
+    let db = Arc::new(helpers::init_and_load(&dir).await);
+
+    for name in ["h02-before", "h02-retained"] {
+        insert_person(&db, "main", name).await;
+    }
+    let commits = db.list_commits(Some("main")).await.unwrap();
+    let released_commit = commits[1].graph_commit_id.clone();
+    let retained_commit = commits[0].graph_commit_id.clone();
+    let released_target = ReadTarget::snapshot(SnapshotId::new(released_commit.clone()));
+    let retained_target = ReadTarget::snapshot(SnapshotId::new(retained_commit.clone()));
+    let expected_rows = count_rows_branch(&db, "main", "node:Person").await;
+
+    assert_eq!(db.claim_branch_writer("main").await.unwrap(), 1);
+    let cleaner = Arc::clone(&db);
+    let (guard, hold) = catalog::CLEANUP_POST_RELEASE_COMPLETION.hold();
+    let cleanup = tokio::spawn(async move { cleaner.cleanup_as(keep_one(), None).await });
+    let reached = hold.clone();
+    tokio::task::spawn_blocking(move || reached.wait_until_reached())
+        .await
+        .unwrap();
+
+    // A distinct process takes main after the release is durable but before
+    // the old collector has issued its first DELETE.
+    second_process(&uri, "branch_claim", "main=2")
+        .await
+        .expect("successor takes over main");
+
+    hold.release();
+    let rows = cleanup
+        .await
+        .unwrap()
+        .expect("the old collector resumes its already-authorized sweep");
+    drop(guard);
+    assert!(!hold.timed_out(), "the held collector was released");
+    assert!(rows.iter().all(|row| row.error.is_none()), "{rows:?}");
+
+    // The stale handle itself must not regain write authority. A fresh
+    // successor claims the next epoch and exercises both sides of the
+    // durable retention decision.
+    let fenced = try_insert(&db, "main", "h02-stale-writer")
+        .await
+        .expect_err("the displaced handle cannot publish after takeover");
+    assert_eq!(writer_fenced(fenced).2, 2);
+
+    let successor = helpers::session(Omnigraph::open(&uri).await.unwrap());
+    assert_eq!(successor.claim_branch_writer("main").await.unwrap(), 3);
+    let released = successor
+        .branch_create_from(released_target, "h02-released")
+        .await
+        .expect_err("a takeover cannot resurrect a commit released before it");
+    assert!(
+        matches!(released.into_completion_evidence().0, OmniError::SnapshotReleased { graph_commit_id } if graph_commit_id == released_commit),
+        "released commit refusal must name the released snapshot"
+    );
+
+    let created = successor
+        .branch_create_from(retained_target, "h02-retained")
+        .await
+        .expect("the retained head remains a valid branch source");
+    assert_eq!(created.from_commit_id, retained_commit);
+    assert_eq!(
+        count_rows_branch(&successor, "h02-retained", "node:Person").await,
+        expected_rows,
+        "all retained table files remain readable after the stale collector's deletes"
+    );
+}

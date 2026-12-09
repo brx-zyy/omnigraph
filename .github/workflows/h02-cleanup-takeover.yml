@@ -1,0 +1,32 @@
+name: H-02 Cleanup Takeover Reproduction
+
+on:
+  push:
+    branches:
+      - security-repros/h02-post-release-takeover
+
+permissions:
+  contents: read
+
+jobs:
+  stale-cleanup-takeover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_MIN_STACK: 16777216
+    steps:
+      - name: Check out reproduction branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Install system dependencies
+        uses: ./.github/actions/build-deps
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Run deterministic two-process takeover test
+        run: |
+          cargo test --locked -p omnigraph-engine --features failpoints \
+            --test failpoints stale_cleanup_after_takeover_only_sweeps_released_history \
+            -- --exact --nocapture
